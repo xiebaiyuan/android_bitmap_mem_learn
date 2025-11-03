@@ -56,7 +56,7 @@ Java_com_baidu_ai_myapplication_MainActivity_nativeFillBitmap(
     for (int y = 0; y < height; y++) {
         uint32_t* pixel = (uint32_t*)line;
         uint8_t greenValue = (uint8_t)(y * 255 / height);
-        
+        // abgr 确实如此:
         for (int x = 0; x < width; x++) {
             // ARGB_8888 实际存储为 ABGR (小端序)
             // 格式: 0xAABBGGRR

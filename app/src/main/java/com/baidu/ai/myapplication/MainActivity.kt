@@ -20,6 +20,7 @@ import java.nio.ByteOrder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.and
 
 class MainActivity : AppCompatActivity() {
 
@@ -176,73 +177,134 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 测试 copyFromBuffer API
+     * 测试 copyFromBuffer API - 简单直接的字节排布检测
+     *
+     * 原理：写入固定的 4 个字节 [0x11, 0x22, 0x33, 0xFF]，然后看 getPixel 读出什么颜色
+     * 这样可以直接判断内存中的字节顺序
      */
     private fun testCopyFromBuffer() {
-        log("\n========== 测试 copyFromBuffer ==========")
-        
-        val width = 100
-        val height = 100
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        
-        // 创建 ByteBuffer 并填充数据
-        val buffer = ByteBuffer.allocateDirect(width * height * 4)
-        buffer.order(ByteOrder.nativeOrder())
-        
-        log("创建 ByteBuffer, capacity: ${buffer.capacity()}, order: ${buffer.order()}")
-        
-        // 填充棋盘格图案
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                val isBlack = (x / 10 + y / 10) % 2 == 0
-                val color = if (isBlack) {
-                    Color.BLACK
-                } else {
-                    Color.WHITE
-                }
-                
-                // ARGB_8888 格式：每个像素 4 字节
-                // 注意字节序！Android 通常是 RGBA 或 ABGR
-                buffer.put(Color.red(color).toByte())
-                buffer.put(Color.green(color).toByte())
-                buffer.put(Color.blue(color).toByte())
-                buffer.put(Color.alpha(color).toByte())
+        log("\n========== 测试 copyFromBuffer（字节排布检测） ==========")
+
+        // 1x1 的 bitmap，只有一个像素
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
+        // 写入 4 个固定的字节：0x11, 0x22, 0x33, 0xFF
+        val buffer = ByteBuffer.allocateDirect(4)
+        buffer.put(0x11.toByte())  // 第 1 个字节
+        buffer.put(0x22.toByte())  // 第 2 个字节
+        buffer.put(0x33.toByte())  // 第 3 个字节
+        buffer.put(0xFF.toByte())  // 第 4 个字节
+        buffer.rewind()
+
+        log("写入 Buffer 的字节序列（按内存地址从低到高）:")
+        log("  [0] = 0x11 [R]")
+        log("  [1] = 0x22 [G]")
+        log("  [2] = 0x33 [B]")
+        log("  [3] = 0xFF [A]")
+
+        // 调用 copyPixelsFromBuffer
+        bitmap.copyPixelsFromBuffer(buffer)
+
+        // 读取像素值
+        val pixel = bitmap.getPixel(0, 0)
+        val a = Color.alpha(pixel)
+        val r = Color.red(pixel)
+        val g = Color.green(pixel)
+        val b = Color.blue(pixel)
+
+        log("\n通过 getPixel 读取到的 ARGB 值:")
+        log("  A = 0x${a.toString(16).uppercase().padStart(2, '0')} ($a)")
+        log("  R = 0x${r.toString(16).uppercase().padStart(2, '0')} ($r)")
+        log("  G = 0x${g.toString(16).uppercase().padStart(2, '0')} ($g)")
+        log("  B = 0x${b.toString(16).uppercase().padStart(2, '0')} ($b)")
+        log("  完整值 = 0x${Integer.toHexString(pixel).uppercase()}")
+
+        // 判断字节排布
+        log("\n字节排布分析:")
+        val layout = when {
+            a == 0x11 && r == 0x22 && g == 0x33 && b == 0xFF -> {
+                "ARGB 顺序（内存：A R G B）"
+            }
+            a == 0xFF && r == 0x11 && g == 0x22 && b == 0x33 -> {
+                "RGBA 顺序（内存：R G B A）"
+            }
+            a == 0xFF && r == 0x33 && g == 0x22 && b == 0x11 -> {
+                "ABGR 顺序（内存：A B G R）"
+            }
+            a == 0x11 && r == 0x33 && g == 0x22 && b == 0xFF -> {
+                "BGRA 顺序（内存：B G R A）"
+            }
+            else -> {
+                "未知排布或非标准顺序"
             }
         }
-        
-        buffer.rewind()
-        
-        // 使用 copyPixelsFromBuffer
-        bitmap.copyPixelsFromBuffer(buffer)
-        log("copyPixelsFromBuffer 完成")
-        
-        // 验证结果
-        buffer.rewind()
-        val verifyBuffer = ByteBuffer.allocate(width * height * 4)
-        bitmap.copyPixelsToBuffer(verifyBuffer)
-        verifyBuffer.rewind()
-        
-        log("\n验证前 10 个字节:")
-        for (i in 0 until 10) {
-            log("Byte $i: buffer=${buffer.get(i).toInt() and 0xFF}, bitmap=${verifyBuffer.get(i).toInt() and 0xFF}")
+        log("  检测到的排布: $layout")
+
+        // 创建一个可视化的测试图案
+        val displayBitmap = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888)
+        val testBuffer = ByteBuffer.allocateDirect(200 * 200 * 4)
+
+        // 创建 4 个色块，每个色块使用不同的纯色
+        for (y in 0 until 200) {
+            for (x in 0 until 200) {
+                // R G B A 顺序写入
+                when {
+                    // 左上：纯红 (期望 ARGB = FF,FF,00,00)
+                    x < 100 && y < 100 -> {
+                        testBuffer.put(0xFF.toByte())
+                        testBuffer.put(0x00.toByte())
+                        testBuffer.put(0x00.toByte())
+                        testBuffer.put(0xFF.toByte())
+                    }
+                    // 右上：纯绿 (期望 ARGB = FF,00,FF,00)
+                    x >= 100 && y < 100 -> {
+                        testBuffer.put(0x00.toByte())
+                        testBuffer.put(0xFF.toByte())
+                        testBuffer.put(0x00.toByte())
+                        testBuffer.put(0xFF.toByte())
+                    }
+                    // 左下：纯蓝 (期望 ARGB = FF,00,00,FF)
+                    x < 100 && y >= 100 -> {
+                        testBuffer.put(0x00.toByte())
+                        testBuffer.put(0x00.toByte())
+                        testBuffer.put(0xFF.toByte())
+                        testBuffer.put(0xFF.toByte())
+                    }
+                    // 右下：纯白 (期望 ARGB = FF,FF,FF,FF)
+                    else -> {
+                        testBuffer.put(0xFF.toByte())
+                        testBuffer.put(0xFF.toByte())
+                        testBuffer.put(0xFF.toByte())
+                        testBuffer.put(0xFF.toByte())
+                    }
+                }
+            }
         }
-        
-        // 验证特定像素
-        log("\n验证棋盘格像素:")
-        val testPoints = arrayOf(
-            Pair(5, 5),   // 黑色区域
-            Pair(15, 5),  // 白色区域
-            Pair(5, 15),  // 白色区域
-            Pair(15, 15)  // 黑色区域
+
+        testBuffer.rewind()
+        displayBitmap.copyPixelsFromBuffer(testBuffer)
+
+        // 验证四个角的颜色
+        log("\n验证测试图案的四个角:")
+        val corners = listOf(
+            Pair(0, 0) to "左上（期望红色）",
+            Pair(199, 0) to "右上（期望绿色）",
+            Pair(0, 199) to "左下（期望蓝色）",
+            Pair(199, 199) to "右下（期望白色）"
         )
-        for ((x, y) in testPoints) {
-            val pixel = bitmap.getPixel(x, y)
-            log("at ($x,$y): ARGB(${Color.alpha(pixel)}, ${Color.red(pixel)}, ${Color.green(pixel)}, ${Color.blue(pixel)})")
+
+        for ((pos, desc) in corners) {
+            val (cx, cy) = pos
+            val cp = displayBitmap.getPixel(cx, cy)
+            log("  $desc: ARGB(${Color.alpha(cp)}, ${Color.red(cp)}, ${Color.green(cp)}, ${Color.blue(cp)})")
         }
-        
-        currentBitmap = bitmap
-        binding.imageView.setImageBitmap(bitmap)
+
+        currentBitmap = displayBitmap
+        binding.imageView.setImageBitmap(displayBitmap)
+
+        log("\n如果看到的颜色与期望不符，说明字节排布与标准不同")
     }
+
 
     /**
      * 对比测试：Java vs Native vs Buffer

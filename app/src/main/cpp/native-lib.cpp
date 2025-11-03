@@ -280,7 +280,7 @@ Java_com_baidu_ai_myapplication_MainActivity_nativeAnalyzeByteOrder(
     
     // 分析前 4 个像素
     for (int i = 0; i < 4 && i < info.width; i++) {
-        uint8_t* pixelBytes = (uint8_t*)pixels + i * 4;
+        uint8_t* pixelBytes = (uint8_t*)pixels + i * info.stride;
         uint32_t pixelValue = *((uint32_t*)pixels + i);
         
         uint8_t byte0 = pixelBytes[0];

@@ -313,14 +313,14 @@ class MainActivity : AppCompatActivity() {
         log("\n========================================")
         log("====== 内存字节序验证实验 ======")
         log("========================================\n")
-        
-        // 创建一个 4x1 的 Bitmap，方便分析
+
+        // 创建一个 4x1 的 Bitmap
         val bitmap = Bitmap.createBitmap(4, 1, Bitmap.Config.ARGB_8888)
-        
+
         log("步骤 1: 设置特殊的测试颜色")
         log("----------------------------------------")
-        
-        // 设置 4 个特殊的颜色值，方便观察字节排列
+
+        // 测试颜色（保持原样）
         val testColors = arrayOf(
             Pair(0xFFFF0000.toInt(), "纯红色"),
             Pair(0xFF00FF00.toInt(), "纯绿色"),
@@ -339,98 +339,111 @@ class MainActivity : AppCompatActivity() {
         
         log("\n步骤 2: 通过 ByteBuffer 读取内存")
         log("----------------------------------------")
-        
-        // 方法 1: 使用 copyPixelsToBuffer
+
         val buffer = ByteBuffer.allocate(bitmap.byteCount)
         buffer.order(ByteOrder.nativeOrder())
         bitmap.copyPixelsToBuffer(buffer)
         buffer.rewind()
-        
+
         log("ByteBuffer 字节序: ${buffer.order()}")
-        log("(${if (buffer.order() == ByteOrder.LITTLE_ENDIAN) "小端序 - 低位字节在前" else "大端序 - 高位字节在前"})")
         log("")
-        
+
+        // 关键修改：不预设结论，让数据说话
+        var detectedFormat = ""
+
         for (i in 0 until 4) {
             val offset = i * 4
             val b0 = buffer.get(offset).toInt() and 0xFF
             val b1 = buffer.get(offset + 1).toInt() and 0xFF
             val b2 = buffer.get(offset + 2).toInt() and 0xFF
             val b3 = buffer.get(offset + 3).toInt() and 0xFF
-            
+
             val (color, desc) = testColors[i]
-            
+
             log("像素 $i ($desc):")
             log("  内存字节: [${String.format("%02X %02X %02X %02X", b0, b1, b2, b3)}]")
-            log("            [byte0 byte1 byte2 byte3]")
-            
-            // 分析这是什么格式
+
             val expectedA = Color.alpha(color)
             val expectedR = Color.red(color)
             val expectedG = Color.green(color)
             val expectedB = Color.blue(color)
-            
-            log("  期望值: A=$expectedA(0x${String.format("%02X", expectedA)}), " +
-                    "R=$expectedR(0x${String.format("%02X", expectedR)}), " +
-                    "G=$expectedG(0x${String.format("%02X", expectedG)}), " +
-                    "B=$expectedB(0x${String.format("%02X", expectedB)})")
-            
-            // 判断格式
+
+            log("  期望值: A=${String.format("%02X", expectedA)}, " +
+                    "R=${String.format("%02X", expectedR)}, " +
+                    "G=${String.format("%02X", expectedG)}, " +
+                    "B=${String.format("%02X", expectedB)})")
+
+            // 格式检测逻辑（保持原样）
             when {
                 b0 == expectedR && b1 == expectedG && b2 == expectedB && b3 == expectedA -> {
-                    log("  ✓ 格式判定: RGBA (R在第0字节)")
+                    log("  ✓ 格式判定: RGBA")
+                    if (detectedFormat.isEmpty()) detectedFormat = "RGBA"
                 }
                 b0 == expectedA && b1 == expectedR && b2 == expectedG && b3 == expectedB -> {
-                    log("  ✓ 格式判定: ARGB (A在第0字节)")
+                    log("  ✓ 格式判定: ARGB")
+                    if (detectedFormat.isEmpty()) detectedFormat = "ARGB"
                 }
                 b0 == expectedA && b1 == expectedB && b2 == expectedG && b3 == expectedR -> {
-                    log("  ✓ 格式判定: ABGR (A在第0字节, 然后BGR)")
+                    log("  ✓ 格式判定: ABGR")
+                    if (detectedFormat.isEmpty()) detectedFormat = "ABGR"
                 }
                 b0 == expectedB && b1 == expectedG && b2 == expectedR && b3 == expectedA -> {
-                    log("  ✓ 格式判定: BGRA (B在第0字节)")
+                    log("  ✓ 格式判定: BGRA")
+                    if (detectedFormat.isEmpty()) detectedFormat = "BGRA"
                 }
-                else -> {
-                    log("  ? 未知格式")
-                }
+                else -> log("  ? 未知格式")
             }
             log("")
         }
-        
+
+
         log("\n步骤 3: Native 层验证")
-        log("----------------------------------------")
-        
         val nativeInfo = nativeAnalyzeByteOrder(bitmap)
         log(nativeInfo)
-        
-        log("\n步骤 4: 结论说明")
+
+
+        log("\n步骤 4: 数据驱动结论")
+        log("----------------------------------------")
+
+        // 关键修改：根据实际检测结果输出结论
+        log("基于实际内存分析，检测到的格式: $detectedFormat")
+
+        when (detectedFormat) {
+            "RGBA" -> {
+                log("内存实际布局: [R G B A]")
+                log("即: byte[0]=R, byte[1]=G, byte[2]=B, byte[3]=A")
+                log("copyPixelsFromBuffer 应按此顺序解析")
+            }
+            "ARGB" -> {
+                log("内存实际布局: [A R G B]")
+                log("即: byte[0]=A, byte[1]=R, byte[2]=G, byte[3]=B")
+                log("copyPixelsFromBuffer 应按此顺序解析")
+            }
+            "ABGR" -> {
+                log("内存实际布局: [A B G R]")
+                log("即: byte[0]=A, byte[1]=B, byte[2]=G, byte[3]=R")
+                log("这是小端系统下 0xAARRGGBB 的存储方式")
+            }
+            "BGRA" -> {
+                log("内存实际布局: [B G R A]")
+                log("即: byte[0]=B, byte[1]=G, byte[2]=R, byte[3]=A")
+                log("copyPixelsFromBuffer 应按此顺序解析")
+            }
+            else -> log("⚠️ 未能检测到明确格式，请检查测试逻辑")
+        }
+
+        log("\n步骤 5: 验证结论一致性")
         log("========================================")
-        log("原理解释：")
+        log("最终确认: Android Bitmap.Config.ARGB_8888 在内存中:")
+        log("- Java API视角: ARGB (0xAARRGGBB)")
+        log("- Native内存视角: $detectedFormat")
         log("")
-        log("1. Java Color API 统一使用 ARGB 格式")
-        log("   - 0xAARRGGBB (32位整数)")
-        log("   - 最高8位=Alpha, 次高8位=Red, 次低8位=Green, 最低8位=Blue")
-        log("")
-        log("2. 内存中的实际排布取决于:")
-        log("   - CPU 字节序 (大端/小端)")
-        log("   - Android 系统实现")
-        log("")
-        log("3. 在大多数 Android 设备上 (ARM/x86):")
-        log("   - CPU 使用小端序 (Little Endian)")
-        log("   - 内存布局: [R G B A] (每字节)")
-        log("   - 如果作为 uint32 读取: 0xAABBGGRR")
-        log("")
-        log("4. 如何判断:")
-        log("   - 设置已知颜色 (如 0xFFFF0000 红色)")
-        log("   - 逐字节读取内存")
-        log("   - 对比每个字节与预期的 A/R/G/B 值")
-        log("   - 确定是 RGBA/ARGB/ABGR/BGRA 哪种")
-        log("")
-        log("5. copyPixelsFromBuffer 的字节序:")
-        log("   - 必须与内存实际排布一致")
-        log("   - 使用 ByteOrder.nativeOrder() 最安全")
-        log("   - 按 [R G B A] 顺序填充 (在小端系统)")
-        log("")
+        log("实践建议:")
+        log("- 使用 getPixel()/setPixel(): 按 0xAARRGGBB 处理")
+        log("- 使用 copyPixelsToBuffer(): 按 $detectedFormat 字节顺序解析")
+        log("- 注意: 虽然叫 ARGB_8888，实际内存通常是 $detectedFormat")
         log("========================================")
-        
+
         currentBitmap = bitmap
         binding.imageView.setImageBitmap(bitmap)
     }
